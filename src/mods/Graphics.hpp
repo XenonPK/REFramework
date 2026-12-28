@@ -186,8 +186,7 @@ private:
     struct {
         std::mutex mtx{};
         int32_t option_id{};
-        int32_t last_game_value{};
-        bool first_time{ true };
+        std::optional<int32_t> last_game_value{};
     } m_mhwilds_ui_position{};
 #endif
 

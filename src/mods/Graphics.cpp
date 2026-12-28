@@ -140,26 +140,16 @@ void Graphics::setup_mhwilds_ui_position_hook() {
 
     m_attempted_mhwilds_ui_position_hook = true;
 
-    const auto option_id_t = sdk::find_type_definition("app.Option.ID");
-    const auto option_param_t = sdk::find_type_definition("app.savedata.cOptionParam");
+    const auto option_id = sdk::get_static_field<int32_t>("app.Option.ID", "ULTRAWIDE_UI_POS");
+    const auto get_option_value = sdk::find_native_method("app.savedata.cOptionParam", "getOptionValue(app.Option.ID)");
 
-    if (option_id_t == nullptr || option_param_t == nullptr) {
-        spdlog::error("[Graphics] Failed to find app.Option.ID or app.savedata.cOptionParam");
-        return;
-    }
-
-    const auto ui_position_field = option_id_t->get_field("ULTRAWIDE_UI_POS");
-    const auto get_option_value = option_param_t->get_method("getOptionValue(app.Option.ID)");
-
-    if (ui_position_field == nullptr || get_option_value == nullptr || get_option_value->get_function() == nullptr) {
+    if (option_id == nullptr || get_option_value == nullptr) {
         spdlog::error("[Graphics] Failed to find ULTRAWIDE_UI_POS or getOptionValue(app.Option.ID)");
         return;
     }
 
-    m_mhwilds_ui_position.option_id = ui_position_field->get_data<int32_t>(nullptr);
-    m_mhwilds_ui_position.last_game_value = (int32_t)get_mhwilds_ultrawide_correction_value();
-
-    m_mhwilds_get_option_value_hook = std::make_unique<FunctionHook>(get_option_value->get_function(), &mhwilds_get_option_value_hook);
+    m_mhwilds_ui_position.option_id = *option_id;
+    m_mhwilds_get_option_value_hook = std::make_unique<FunctionHook>(get_option_value, &mhwilds_get_option_value_hook);
 
     if (!m_mhwilds_get_option_value_hook->create()) {
         spdlog::error("[Graphics] Failed to hook app.savedata.cOptionParam.getOptionValue(app.Option.ID)");
@@ -169,8 +159,7 @@ void Graphics::setup_mhwilds_ui_position_hook() {
     spdlog::info("[Graphics] Hooked app.savedata.cOptionParam.getOptionValue(app.Option.ID)");
 }
 
-// The game reads its options through this constantly, from all of its worker threads. Everything except the UI position
-// has to go straight through: no locks, no Lua.
+// The game reads all of its options through this, constantly and from many threads. Don't lock for any other option.
 int32_t Graphics::mhwilds_get_option_value_hook(void* context, void* option_param, int32_t option_id) {
     auto& graphics = Graphics::get();
     const auto value = graphics->m_mhwilds_get_option_value_hook->get_original<decltype(mhwilds_get_option_value_hook)>()(context, option_param, option_id);
@@ -184,10 +173,8 @@ int32_t Graphics::mhwilds_get_option_value_hook(void* context, void* option_para
     std::scoped_lock _{ui_position.mtx};
 
     // Allow user to change value from within game menu
-    if (value != ui_position.last_game_value && !ui_position.first_time) {
+    if (ui_position.last_game_value.has_value() && value != *ui_position.last_game_value) {
         graphics->set_mhwilds_ultrawide_correction_value((uint32_t)value);
-    } else {
-        ui_position.first_time = false;
     }
 
     ui_position.last_game_value = value;
